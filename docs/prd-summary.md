@@ -13,8 +13,8 @@ The objective is to forecast demand for the next seven days so the dispatch team
 - Report clinic-hours demand and overnight demand separately for every zone.
 - Support two daily dispatch blocks: clinic day and overnight shift.
 
-4. Historical Data Window
-The historical data period will be determined from the available project dataset.
+4. Historical Data Window**
+The historical dataset covers the period from[Start Date] to [End Date]**. This historical data will be used to analyse demand patterns and develop the seven-day hourly forecasting model.
 
 5. Forecasting Target
 The exact demand measure will be confirmed from the available dataset and project requirements before model training.
