@@ -16,7 +16,7 @@ def main():
     )
     parser.add_argument(
         "--input",
-        default="data/raw/yellow_tripdata_2025-01.parquet",
+        default="data/interim/accepted_trips.parquet",
     )
     parser.add_argument(
         "--output",
