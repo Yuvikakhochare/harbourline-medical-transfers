@@ -137,14 +137,70 @@ def add_public_holiday_features(
     return result
 
 
+def add_flight_arrival_features(
+    frame: pd.DataFrame,
+    flight_arrivals: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Add scheduled flight-arrival counts and availability flags."""
+    result = frame.copy()
+
+    if flight_arrivals is None:
+        result["scheduled_arrivals"] = 0
+        result["has_scheduled_arrivals"] = 0
+        return result
+
+    required_columns = {
+        "zone_id",
+        "pickup_hour",
+        "scheduled_arrivals",
+    }
+
+    missing = required_columns - set(flight_arrivals.columns)
+
+    if missing:
+        raise ValueError(
+            f"Missing flight-arrival columns: {sorted(missing)}"
+        )
+
+    arrivals = flight_arrivals[
+        ["zone_id", "pickup_hour", "scheduled_arrivals"]
+    ].copy()
+
+    arrivals["pickup_hour"] = pd.to_datetime(
+        arrivals["pickup_hour"]
+    )
+    result["pickup_hour"] = pd.to_datetime(
+        result["pickup_hour"]
+    )
+
+    result = result.merge(
+        arrivals,
+        on=["zone_id", "pickup_hour"],
+        how="left",
+        validate="one_to_one",
+    )
+
+    result["scheduled_arrivals"] = (
+        result["scheduled_arrivals"].fillna(0).astype(int)
+    )
+    result["has_scheduled_arrivals"] = (
+        result["scheduled_arrivals"] > 0
+    ).astype(int)
+
+    return result
+
+
+
 def build_features(
     frame: pd.DataFrame,
     holidays: set[date] | None = None,
+    flight_arrivals: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Build all demand forecasting features."""
+    """Build all demand and flight-arrival forecasting features."""
     result = add_lag_features(frame)
     result = add_rolling_features(result)
     result = add_calendar_features(result)
     result = add_public_holiday_features(result, holidays)
+    result = add_flight_arrival_features(result, flight_arrivals)
 
     return result

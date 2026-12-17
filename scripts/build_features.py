@@ -1,4 +1,5 @@
-﻿import argparse
+﻿
+import argparse
 from pathlib import Path
 
 import pandas as pd
@@ -7,6 +8,9 @@ from pandas.tseries.holiday import USFederalHolidayCalendar
 from src.forecasting.features import (
     build_features,
     build_hourly_demand,
+)
+from src.forecasting.flight_arrivals import (
+    build_hourly_flight_arrivals,
 )
 
 
@@ -22,10 +26,16 @@ def main():
         "--output",
         default="data/processed/hourly_features.parquet",
     )
+    parser.add_argument(
+        "--flight-arrivals",
+        default="data/raw/flight_arrivals_synthetic.csv",
+        help="Optional flight-arrival schedule CSV.",
+    )
     args = parser.parse_args()
 
     input_path = Path(args.input)
     output_path = Path(args.output)
+    flight_path = Path(args.flight_arrivals)
 
     if not input_path.exists():
         raise FileNotFoundError(
@@ -46,10 +56,28 @@ def main():
         ).date
     )
 
+    flight_arrivals = None
+
+    if flight_path.exists():
+        print(f"Loading flight-arrival schedule: {flight_path}")
+        flight_arrivals = build_hourly_flight_arrivals(
+            str(flight_path)
+        )
+        print(
+            "Scheduled arrival records:",
+            int(flight_arrivals["scheduled_arrivals"].sum()),
+        )
+    else:
+        print(
+            "Flight-arrival CSV not found. "
+            "Using zero scheduled-arrival features."
+        )
+
     print("Building forecasting features...")
     features = build_features(
         hourly,
         holidays=holiday_dates,
+        flight_arrivals=flight_arrivals,
     )
 
     output_path.parent.mkdir(
@@ -74,8 +102,15 @@ def main():
         "Zero-trip rows:",
         int((features["trip_count"] == 0).sum()),
     )
+    print(
+        "Scheduled arrivals:",
+        int(features["scheduled_arrivals"].sum()),
+    )
+    print(
+        "Hours with scheduled arrivals:",
+        int(features["has_scheduled_arrivals"].sum()),
+    )
 
 
 if __name__ == "__main__":
     main()
-
