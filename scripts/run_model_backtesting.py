@@ -399,11 +399,14 @@ def log_model_artifact(
         path = artifact_dir / "lightgbm_model.joblib"
         joblib.dump(model, path)
 
-    else:
+    elif model_name == "statsmodels_poisson_glm":
         path = artifact_dir / "statsmodels_poisson_glm.pkl"
 
         with path.open("wb") as handle:
             pickle.dump(model, handle)
+
+    else:
+        raise ValueError(f"Unknown model: {model_name}")
 
     mlflow.log_artifact(
         str(path),
@@ -435,7 +438,7 @@ def log_metrics_to_mlflow(
 
         mlflow.log_metrics(
             {
-                f"{prefix}_{key}": value
+                f"{prefix}_{key}": float(value)
                 for key, value in row.items()
                 if key in {"mae", "rmse", "wape"}
                 and np.isfinite(value)
@@ -531,6 +534,7 @@ def main():
     all_predictions = []
     all_metrics = []
     flight_impact_rows = []
+    model_artifact_references = []
 
     model_names = [
         "lightgbm",
@@ -692,6 +696,17 @@ def main():
                     artifacts_dir / f"fold_{fold_number}",
                 )
 
+                model_artifact_references.append(
+                    {
+                        "model": model_name,
+                        "fold": fold_number,
+                        "feature_set": "with_flight_features",
+                        "artifact_path": str(
+                            model_path.relative_to(PROJECT_ROOT)
+                        ),
+                    }
+                )
+
                 prediction_path = (
                     reports_dir
                     / f"{model_name}_fold_{fold_number}_predictions.csv"
@@ -726,7 +741,7 @@ def main():
                 f"{model_name} without flight features..."
             )
 
-            _, no_flight_predictions = fit_predict(
+            no_flight_model, no_flight_predictions = fit_predict(
                 model_name,
                 history,
                 test,
@@ -776,9 +791,7 @@ def main():
                 impact_row
             )
 
-            # This is an ablation-analysis run. It logs
-            # metrics and predictions; the corresponding
-            # full model run above logs the model artifact.
+            # Log the fitted model without flight features.
             with mlflow.start_run(
                 run_name=(
                     f"{model_name}-without-flight-"
@@ -795,12 +808,43 @@ def main():
                         "forecast_origin": str(forecast_start),
                         "forecast_horizon_hours": HORIZON,
                         "flight_schedule_features_included": False,
+                        "feature_set": ",".join(
+                            [
+                                column
+                                for column in NUMERIC_FEATURES
+                                if column not in FLIGHT_FEATURES
+                            ]
+                            + ["zone_id"]
+                        ),
+                    }
+                )
+
+                ablation_model_dir = (
+                    artifacts_dir
+                    / f"fold_{fold_number}"
+                    / f"{model_name}_without_flight_features"
+                )
+
+                ablation_model_path = log_model_artifact(
+                    no_flight_model,
+                    model_name,
+                    ablation_model_dir,
+                )
+
+                model_artifact_references.append(
+                    {
+                        "model": model_name,
+                        "fold": fold_number,
+                        "feature_set": "without_flight_features",
+                        "artifact_path": str(
+                            ablation_model_path.relative_to(PROJECT_ROOT)
+                        ),
                     }
                 )
 
                 mlflow.log_metrics(
                     {
-                        f"without_flight_{key}": value
+                        f"without_flight_{key}": float(value)
                         for key, value in without_flight_metrics.items()
                         if np.isfinite(value)
                     }
@@ -824,6 +868,13 @@ def main():
                 mlflow.set_tag(
                     "data_version",
                     data_version,
+                )
+
+                mlflow.set_tag(
+                    "model_artifact",
+                    str(
+                        ablation_model_path.relative_to(PROJECT_ROOT)
+                    ),
                 )
 
         # --------------------------------------------------
@@ -861,6 +912,9 @@ def main():
                     {
                         "model": "seasonal_naive",
                         "seasonal_period_hours": SEASONAL_PERIOD,
+                        "forecast_horizon_hours": HORIZON,
+                        "fold": fold_number,
+                        "data_version_sha256": data_version,
                     },
                     indent=2,
                 ),
@@ -870,6 +924,17 @@ def main():
             mlflow.log_artifact(
                 str(baseline_artifact),
                 artifact_path="model",
+            )
+
+            model_artifact_references.append(
+                {
+                    "model": "seasonal_naive",
+                    "fold": fold_number,
+                    "feature_set": "seasonal_lag_168",
+                    "artifact_path": str(
+                        baseline_artifact.relative_to(PROJECT_ROOT)
+                    ),
+                }
             )
 
             baseline_path = (
@@ -1019,6 +1084,25 @@ def main():
         index=False,
     )
 
+    # Save model references for the CR-2 analysis.
+    cr2_reference_path = (
+        artifacts_dir / "cr2_model_artifact_references.json"
+    )
+
+    cr2_reference_path.write_text(
+        json.dumps(
+            {
+                "analysis": "flight_feature_ablation",
+                "data_version_sha256": data_version,
+                "seed": SEED,
+                "model_artifacts": model_artifact_references,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    # Log CR-2 summary.
     with mlflow.start_run(
         run_name="cr2-flight-feature-impact-summary"
     ):
@@ -1038,6 +1122,44 @@ def main():
 
         mlflow.log_artifact(
             str(summary_path)
+        )
+
+        mlflow.log_artifact(
+            str(cr2_reference_path),
+            artifact_path="model_references",
+        )
+
+        cr2_metrics = {}
+
+        for _, row in impact_summary.iterrows():
+            model_key = str(row["model"]).replace("-", "_")
+
+            metric_columns = [
+                "mean_mae_with_flight",
+                "mean_mae_without_flight",
+                "mean_rmse_with_flight",
+                "mean_rmse_without_flight",
+                "mean_wape_with_flight",
+                "mean_wape_without_flight",
+                "mean_mae_change_pct",
+                "mean_rmse_change_pct",
+                "mean_wape_change_pct",
+            ]
+
+            for column in metric_columns:
+                value = row[column]
+
+                if pd.notna(value) and np.isfinite(value):
+                    cr2_metrics[
+                        f"{model_key}_{column}"
+                    ] = float(value)
+
+        if cr2_metrics:
+            mlflow.log_metrics(cr2_metrics)
+
+        mlflow.set_tag(
+            "data_version",
+            data_version,
         )
 
     # ======================================================
@@ -1206,6 +1328,30 @@ def main():
         encoding="utf-8",
     )
 
+    # Save a reference document for the selected model.
+    selection_reference_path = (
+        artifacts_dir / "best_model_reference.json"
+    )
+
+    selection_reference_path.write_text(
+        json.dumps(
+            {
+                "selected_model": best_model,
+                "selection_metric": "mean_fold_mae",
+                "mean_fold_mae": best_mae,
+                "data_version_sha256": data_version,
+                "seed": SEED,
+                "model_artifacts": [
+                    reference
+                    for reference in model_artifact_references
+                    if reference["model"] == best_model
+                ],
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
     # Log the selection decision.
     with mlflow.start_run(
         run_name="best-model-selection-decision"
@@ -1228,11 +1374,21 @@ def main():
         )
 
         mlflow.log_artifact(
+            str(selection_reference_path),
+            artifact_path="model_references",
+        )
+
+        mlflow.log_artifact(
             str(decision_path)
         )
 
         mlflow.log_artifact(
             str(metrics_path)
+        )
+
+        mlflow.set_tag(
+            "data_version",
+            data_version,
         )
 
     # ======================================================
