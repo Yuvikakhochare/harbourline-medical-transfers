@@ -20,3 +20,10 @@ mlruns/
 
 # Generated evaluation reports
 reports/
+
+# Generated model artifacts
+artifacts/
+
+# Generated model evaluation outputs
+reports/model_backtesting/
+reports/model_backtesting_origin_aware/
