@@ -92,3 +92,39 @@ Decision
 
 Retain seasonal naive as the selected forecasting baseline. Keep flight-arrival features available for further LightGBM experimentation, but do not claim a substantial forecasting improvement based on the current three-fold evaluation.
 
+## Task 4 - Dispatch-block business evaluation
+
+### Evaluation configuration
+
+- Demand target evaluated: `trip_count` (confirm that this represents the client's intended demand measure).
+- Clinic-hours window: 08:00 to 18:00.
+- Overnight: all remaining hours in the 24-hour day.
+- Evaluation source: existing out-of-sample backtesting predictions.
+- Models: Seasonal Naive, LightGBM and Poisson GLM.
+- Metrics: MAE, RMSE, WAPE and mean bias.
+
+### Model comparison
+
+| Model | Dispatch block | MAE (mean fold) | RMSE (mean fold) | WAPE (mean fold) | Pooled WAPE |
+|---|---|---:|---:|---:|---:|
+| lightgbm | clinic_hours | 7.3947 | 18.3955 | 0.3100 | 0.3112 |
+| lightgbm | overnight | 7.7363 | 22.2713 | 0.4981 | 0.4964 |
+| seasonal_naive | clinic_hours | 4.7376 | 14.7932 | 0.1994 | 0.1994 |
+| seasonal_naive | overnight | 4.8306 | 18.1926 | 0.3101 | 0.3100 |
+| statsmodels_poisson_glm | clinic_hours | 10.3491 | 44.2815 | 0.4330 | 0.4355 |
+| statsmodels_poisson_glm | overnight | 12.7524 | 57.8060 | 0.8228 | 0.8183 |
+
+### Interpretation and limitations
+
+- Results measure historical out-of-sample hourly trip-count accuracy, not operational dispatch outcomes.
+- Lower MAE and RMSE indicate lower forecast error.
+- WAPE is undefined when total actual demand is zero.
+- Mean bias above zero indicates overprediction; below zero indicates underprediction.
+- Dispatch boundaries and the demand target must be confirmed by the client before operational conclusions.
+- No staffing, vehicle allocation or cost-saving claims are made from forecast metrics alone.
+
+### Output files
+
+- `dispatch_block_metrics.csv`
+- `dispatch_block_zone_metrics.csv`
+- `dispatch_block_model_comparison.csv`
